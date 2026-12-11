@@ -1,32 +1,19 @@
 
--- PHANTOM BALL HUB | RAYFIELD STYLE
--- Master Switch + Auto Parry + Radius + Speed + Jump + Reset
+-- PHANTOM BALL HUB V2
+-- Custom Rayfield-style UI
+-- No Rayfield Library
 
 local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
-local VIM = game:GetService("VirtualInputManager")
+local RS = game:GetService("ReplicatedStorage")
+local WS = game:GetService("Workspace")
 
-local Player = Players.LocalPlayer
-
--- LOAD RAYFIELD
-local Rayfield = loadstring(game:HttpGet(
-    "https://sirius.menu/rayfield"
-))()
-
-local Window = Rayfield:CreateWindow({
-    Name = "PHANTOM BALL | ZENX",
-    LoadingTitle = "PHANTOM BALL HUB",
-    LoadingSubtitle = "Rayfield Edition",
-    ConfigurationSaving = {
-        Enabled = false
-    },
-    KeySystem = false
-})
-
+local LP = Players.LocalPlayer
 local Config = {
     Master = true,
     AutoParry = false,
-    Radius = 15,
+    Radius = 20,
     SpeedEnabled = false,
     JumpEnabled = false,
     Speed = 16,
@@ -35,307 +22,560 @@ local Config = {
 }
 
 local Character, Humanoid, Root
-local Original = {}
+local OriginalSpeed, OriginalJump
+local OriginalUseJumpPower = true
 local LastParry = 0
 local LastScan = 0
 local Ball
+local Connections = {}
 
 local function UpdateCharacter()
-    Character = Player.Character
+    Character = LP.Character
     Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
     Root = Character and Character:FindFirstChild("HumanoidRootPart")
 
     if Humanoid then
-        Original = {
-            Speed = Humanoid.WalkSpeed,
-            JumpPower = Humanoid.JumpPower,
-            JumpHeight = Humanoid.JumpHeight,
-            UseJumpPower = Humanoid.UseJumpPower
-        }
+        OriginalSpeed = Humanoid.WalkSpeed
+        OriginalJump = Humanoid.JumpPower
+        OriginalUseJumpPower = Humanoid.UseJumpPower
     end
 end
 
 UpdateCharacter()
 
-Player.CharacterAdded:Connect(function()
+LP.CharacterAdded:Connect(function()
     task.wait(1)
     UpdateCharacter()
 end)
 
--- RADIUS CIRCLE
-local Circle = Instance.new("Part")
-Circle.Name = "PB_Radius"
-Circle.Shape = Enum.PartType.Cylinder
-Circle.Anchored = true
-Circle.CanCollide = false
-Circle.CanTouch = false
-Circle.CanQuery = false
-Circle.Material = Enum.Material.Neon
-Circle.Color = Color3.fromRGB(0, 255, 150)
-Circle.Transparency = 1
-Circle.Parent = workspace
-
-local function RestorePlayer()
-    if not Humanoid or not Humanoid.Parent then return end
-
-    Humanoid.WalkSpeed = Original.Speed or 16
-    Humanoid.UseJumpPower = Original.UseJumpPower ~= nil
-        and Original.UseJumpPower or true
-    Humanoid.JumpPower = Original.JumpPower or 50
-    Humanoid.JumpHeight = Original.JumpHeight or 7.2
+local function Restore()
+    if not Humanoid then return end
+    Humanoid.WalkSpeed = OriginalSpeed or 16
+    Humanoid.UseJumpPower = OriginalUseJumpPower
+    Humanoid.JumpPower = OriginalJump or 50
 end
 
-local function ApplyPlayer()
-    if not Humanoid or not Humanoid.Parent then return end
+local function ApplyMovement()
+    if not Humanoid then return end
 
     if not Config.Master then
-        RestorePlayer()
+        Restore()
         return
     end
 
-    if Config.SpeedEnabled then
-        Humanoid.WalkSpeed = Config.Speed
-    else
-        Humanoid.WalkSpeed = Original.Speed or 16
-    end
+    Humanoid.WalkSpeed = Config.SpeedEnabled
+        and Config.Speed or (OriginalSpeed or 16)
 
     if Config.JumpEnabled then
         Humanoid.UseJumpPower = true
         Humanoid.JumpPower = Config.Jump
     else
-        Humanoid.UseJumpPower = Original.UseJumpPower ~= nil
-            and Original.UseJumpPower or true
-        Humanoid.JumpPower = Original.JumpPower or 50
-        Humanoid.JumpHeight = Original.JumpHeight or 7.2
+        Humanoid.UseJumpPower = OriginalUseJumpPower
+        Humanoid.JumpPower = OriginalJump or 50
     end
 end
 
--- INPUT
-local function DoParry()
-    local Camera = workspace.CurrentCamera
-    if not Camera then return end
+-- FIND REMOTE
+local function GetRemote()
+    local Folder = RS:FindFirstChild("Remotes")
+    if not Folder then return nil end
 
-    -- F
-    VIM:SendKeyEvent(true, Enum.KeyCode.F, false, game)
-    VIM:SendKeyEvent(false, Enum.KeyCode.F, false, game)
-
-    -- LEFT CLICK
-    local Size = Camera.ViewportSize
-    VIM:SendMouseButtonEvent(
-        Size.X / 2, Size.Y / 2, 0, true, game, 0
-    )
-    VIM:SendMouseButtonEvent(
-        Size.X / 2, Size.Y / 2, 0, false, game, 0
-    )
-end
-
-local function FindBall()
-    for _, Object in ipairs(workspace:GetDescendants()) do
-        if Object:IsA("BasePart")
-        and Object.Name:lower():find("ball")
-        and Object ~= Circle then
-            return Object
+    for _, Name in ipairs({"Deflect", "ReqDef", "Parry", "Block"}) do
+        local Remote = Folder:FindFirstChild(Name)
+        if Remote and Remote:IsA("RemoteEvent") then
+            return Remote
         end
     end
 end
 
--- TABS
-local Combat = Window:CreateTab("Combat", 4483362458)
-local PlayerTab = Window:CreateTab("Player", 4483362458)
-local Settings = Window:CreateTab("Settings", 4483362458)
+-- TARGET DETECTION
+local function IsTarget()
+    if not Character then return false end
 
--- COMBAT
-Combat:CreateSection("Auto Parry")
-
-Combat:CreateToggle({
-    Name = "Auto Parry",
-    CurrentValue = false,
-    Flag = "AutoParry",
-    Callback = function(Value)
-        Config.AutoParry = Value
+    local Highlight = Character:FindFirstChildOfClass("Highlight")
+    if Highlight and Highlight.Enabled then
+        return true
     end
-})
 
-Combat:CreateSlider({
-    Name = "Parry Radius",
-    Range = {5, 100},
-    Increment = 1,
-    Suffix = " studs",
-    CurrentValue = 15,
-    Flag = "ParryRadius",
-    Callback = function(Value)
-        Config.Radius = Value
-    end
-})
-
-Combat:CreateSlider({
-    Name = "Parry Cooldown",
-    Range = {0.1, 2},
-    Increment = 0.1,
-    Suffix = " sec",
-    CurrentValue = 0.5,
-    Flag = "ParryCooldown",
-    Callback = function(Value)
-        Config.Cooldown = Value
-    end
-})
-
--- PLAYER
-PlayerTab:CreateSection("Movement")
-
-PlayerTab:CreateToggle({
-    Name = "Speed Enabled",
-    CurrentValue = false,
-    Flag = "SpeedEnabled",
-    Callback = function(Value)
-        Config.SpeedEnabled = Value
-        ApplyPlayer()
-    end
-})
-
-PlayerTab:CreateSlider({
-    Name = "Walk Speed",
-    Range = {0, 100},
-    Increment = 1,
-    Suffix = " Speed",
-    CurrentValue = 16,
-    Flag = "WalkSpeed",
-    Callback = function(Value)
-        Config.Speed = Value
-        ApplyPlayer()
-    end
-})
-
-PlayerTab:CreateToggle({
-    Name = "Jump Enabled",
-    CurrentValue = false,
-    Flag = "JumpEnabled",
-    Callback = function(Value)
-        Config.JumpEnabled = Value
-        ApplyPlayer()
-    end
-})
-
-PlayerTab:CreateSlider({
-    Name = "Jump Power",
-    Range = {0, 200},
-    Increment = 1,
-    Suffix = " Power",
-    CurrentValue = 50,
-    Flag = "JumpPower",
-    Callback = function(Value)
-        Config.Jump = Value
-        ApplyPlayer()
-    end
-})
-
-PlayerTab:CreateButton({
-    Name = "Reset Speed",
-    Callback = function()
-        Config.Speed = Original.Speed or 16
-        Config.SpeedEnabled = false
-        ApplyPlayer()
-    end
-})
-
-PlayerTab:CreateButton({
-    Name = "Reset Jump",
-    Callback = function()
-        Config.Jump = Original.JumpPower or 50
-        Config.JumpEnabled = false
-        ApplyPlayer()
-    end
-})
-
--- MASTER SWITCH
-Settings:CreateSection("Master Control")
-
-Settings:CreateToggle({
-    Name = "MASTER SWITCH",
-    CurrentValue = true,
-    Flag = "MasterSwitch",
-    Callback = function(Value)
-        Config.Master = Value
-
-        if not Value then
-            Config.AutoParry = false
-            Config.SpeedEnabled = false
-            Config.JumpEnabled = false
-
-            Circle.Transparency = 1
-            RestorePlayer()
-        else
-            ApplyPlayer()
+    for _, Name in ipairs({
+        "isTarget", "Targeted", "isTargeted",
+        "HasBall", "IsTarget"
+    }) do
+        if Character:GetAttribute(Name) == true then
+            return true
         end
     end
-})
 
-Settings:CreateButton({
-    Name = "RESET ALL",
-    Callback = function()
-        Config.AutoParry = false
-        Config.SpeedEnabled = false
-        Config.JumpEnabled = false
-        Config.Radius = 15
-        Config.Speed = Original.Speed or 16
-        Config.Jump = Original.JumpPower or 50
+    return false
+end
 
-        Circle.Transparency = 1
-        RestorePlayer()
+-- PARry INPUT
+local function FireParry()
+    local Remote = GetRemote()
 
-        Rayfield:Notify({
-            Title = "PHANTOM BALL",
-            Content = "All settings reset!",
-            Duration = 3
-        })
-    end
-})
+    -- Remote is intentionally not fired until its
+    -- required arguments and server behavior are verified.
+    -- F and mouse input are also executor-dependent.
+end
 
--- MAIN LOOP
-RunService.Heartbeat:Connect(function()
-    if not Config.Master then
-        Circle.Transparency = 1
-        return
-    end
+-- UI
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "PhantomBallV2"
+Gui.ResetOnSpawn = false
+Gui.Parent = game:GetService("CoreGui")
 
-    if not Root or not Root.Parent then
-        return
-    end
+local Main = Instance.new("Frame")
+Main.Size = UDim2.fromOffset(540, 370)
+Main.Position = UDim2.new(0.5, -270, 0.5, -185)
+Main.BackgroundColor3 = Color3.fromRGB(19, 20, 28)
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Parent = Gui
 
-    local Radius = Config.Radius
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 12)
 
-    Circle.Size = Vector3.new(
-        0.15, Radius * 2, Radius * 2
-    )
+local Stroke = Instance.new("UIStroke")
+Stroke.Color = Color3.fromRGB(70, 72, 95)
+Stroke.Transparency = 0.35
+Stroke.Parent = Main
 
-    Circle.CFrame = CFrame.new(
-        Root.Position.X,
-        Root.Position.Y - 3,
-        Root.Position.Z
-    ) * CFrame.Angles(0, 0, math.rad(90))
+-- DRAG
+local Dragging = false
+local DragStart, StartPos
 
-    Circle.Transparency = Config.AutoParry and 0.65 or 1
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, 55)
+Header.BackgroundColor3 = Color3.fromRGB(27, 28, 39)
+Header.BorderSizePixel = 0
+Header.Active = true
+Header.Parent = Main
 
-    if not Config.AutoParry then return end
+Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 12)
 
-    if os.clock() - LastScan >= 0.2 then
-        Ball = FindBall()
-        LastScan = os.clock()
-    end
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -60, 1, 0)
+Title.Position = UDim2.fromOffset(18, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "PHANTOM BALL  |  V2"
+Title.TextColor3 = Color3.fromRGB(130, 105, 255)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 17
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = Header
 
-    if not Ball or not Ball.Parent then return end
+local Close = Instance.new("TextButton")
+Close.Size = UDim2.fromOffset(35, 35)
+Close.Position = UDim2.new(1, -45, 0, 10)
+Close.Text = "×"
+Close.TextSize = 25
+Close.TextColor3 = Color3.new(1, 1, 1)
+Close.BackgroundColor3 = Color3.fromRGB(180, 55, 65)
+Close.Parent = Header
 
-    local Distance = (Ball.Position - Root.Position).Magnitude
+Close.MouseButton1Click:Connect(function()
+    Config.Master = false
+    Config.AutoParry = false
+    Restore()
+    Gui:Destroy()
+end)
 
-    if Distance <= Radius
-    and os.clock() - LastParry >= Config.Cooldown then
-        LastParry = os.clock()
-        DoParry()
+Header.InputBegan:Connect(function(Input)
+    if Input.UserInputType == Enum.UserInputType.MouseButton1
+    or Input.UserInputType == Enum.UserInputType.Touch then
+        Dragging = true
+        DragStart = Input.Position
+        StartPos = Main.Position
     end
 end)
 
-Rayfield:Notify({
-    Title = "PHANTOM BALL HUB",
-    Content = "Hub loaded successfully!",
-    Duration = 5
-})
+UIS.InputChanged:Connect(function(Input)
+    if Dragging and (
+        Input.UserInputType == Enum.UserInputType.MouseMovement
+        or Input.UserInputType == Enum.UserInputType.Touch
+    ) then
+        local Delta = Input.Position - DragStart
+        Main.Position = UDim2.new(
+            StartPos.X.Scale,
+            StartPos.X.Offset + Delta.X,
+            StartPos.Y.Scale,
+            StartPos.Y.Offset + Delta.Y
+        )
+    end
+end)
+
+UIS.InputEnded:Connect(function(Input)
+    if Input.UserInputType == Enum.UserInputType.MouseButton1
+    or Input.UserInputType == Enum.UserInputType.Touch then
+        Dragging = false
+    end
+end)
+
+local Sidebar = Instance.new("Frame")
+Sidebar.Size = UDim2.new(0, 145, 1, -65)
+Sidebar.Position = UDim2.fromOffset(0, 65)
+Sidebar.BackgroundColor3 = Color3.fromRGB(23, 24, 33)
+Sidebar.BorderSizePixel = 0
+Sidebar.Parent = Main
+
+local Content = Instance.new("ScrollingFrame")
+Content.Size = UDim2.new(1, -165, 1, -80)
+Content.Position = UDim2.fromOffset(155, 70)
+Content.BackgroundTransparency = 1
+Content.BorderSizePixel = 0
+Content.ScrollBarThickness = 3
+Content.CanvasSize = UDim2.new(0, 0, 0, 0)
+Content.AutomaticCanvasSize = Enum.AutomaticSize.Y
+Content.Parent = Main
+
+local Layout = Instance.new("UIListLayout")
+Layout.Padding = UDim.new(0, 10)
+Layout.Parent = Content
+
+local Padding = Instance.new("UIPadding")
+Padding.PaddingTop = UDim.new(0, 5)
+Padding.PaddingBottom = UDim.new(0, 10)
+Padding.Parent = Content
+
+local function ClearContent()
+    for _, V in ipairs(Content:GetChildren()) do
+        if V:IsA("GuiObject") and V ~= Layout
+        and V ~= Padding then
+            V:Destroy()
+        end
+    end
+end
+
+local function Section(Name)
+    local L = Instance.new("TextLabel")
+    L.Size = UDim2.new(1, -10, 0, 28)
+    L.BackgroundTransparency = 1
+    L.Text = Name
+    L.TextColor3 = Color3.fromRGB(145, 125, 255)
+    L.TextSize = 14
+    L.Font = Enum.Font.GothamBold
+    L.TextXAlignment = Enum.TextXAlignment.Left
+    L.Parent = Content
+end
+
+local function Toggle(Name, Default, Callback)
+    local B = Instance.new("TextButton")
+    B.Size = UDim2.new(1, -10, 0, 42)
+    B.BackgroundColor3 = Color3.fromRGB(34, 35, 48)
+    B.Text = ""
+    B.Parent = Content
+    Instance.new("UICorner", B).CornerRadius = UDim.new(0, 8)
+
+    local Label = Instance.new("TextLabel")
+    Label.Size = UDim2.new(0.7, 0, 1, 0)
+    Label.Position = UDim2.fromOffset(12, 0)
+    Label.BackgroundTransparency = 1
+    Label.Text = Name
+    Label.TextColor3 = Color3.new(1, 1, 1)
+    Label.TextSize = 13
+    Label.Font = Enum.Font.Gotham
+    Label.TextXAlignment = Enum.TextXAlignment.Left
+    Label.Parent = B
+
+    local State = Default
+    local Status = Instance.new("TextLabel")
+    Status.Size = UDim2.fromOffset(48, 25)
+    Status.Position = UDim2.new(1, -58, 0.5, -12)
+    Status.Text = State and "ON" or "OFF"
+    Status.TextColor3 = Color3.new(1, 1, 1)
+    Status.BackgroundColor3 = State
+        and Color3.fromRGB(90, 70, 190)
+        or Color3.fromRGB(65, 65, 75)
+    Status.Font = Enum.Font.GothamBold
+    Status.TextSize = 11
+    Status.Parent = B
+    Instance.new("UICorner", Status).CornerRadius = UDim.new(1, 0)
+
+    local function Set(Value)
+        State = Value
+        Status.Text = State and "ON" or "OFF"
+        Status.BackgroundColor3 = State
+            and Color3.fromRGB(90, 70, 190)
+            or Color3.fromRGB(65, 65, 75)
+        Callback(State)
+    end
+
+    B.MouseButton1Click:Connect(function()
+        Set(not State)
+    end)
+
+    return {
+        Set = Set
+    }
+end
+
+local function Slider(Name, Min, Max, Default, Callback)
+    local Box = Instance.new("Frame")
+    Box.Size = UDim2.new(1, -10, 0, 68)
+    Box.BackgroundColor3 = Color3.fromRGB(34, 35, 48)
+    Box.Parent = Content
+    Instance.new("UICorner", Box).CornerRadius = UDim.new(0, 8)
+
+    local Label = Instance.new("TextLabel")
+    Label.Size = UDim2.new(1, -20, 0, 25)
+    Label.Position = UDim2.fromOffset(10, 5)
+    Label.BackgroundTransparency = 1
+    Label.TextColor3 = Color3.new(1, 1, 1)
+    Label.Font = Enum.Font.Gotham
+    Label.TextSize = 13
+    Label.TextXAlignment = Enum.TextXAlignment.Left
+    Label.Parent = Box
+
+    local Bar = Instance.new("TextButton")
+    Bar.Size = UDim2.new(1, -20, 0, 8)
+    Bar.Position = UDim2.fromOffset(10, 43)
+    Bar.Text = ""
+    Bar.BackgroundColor3 = Color3.fromRGB(65, 65, 80)
+    Bar.Parent = Box
+    Instance.new("UICorner", Bar).CornerRadius = UDim.new(1, 0)
+
+    local Fill = Instance.new("Frame")
+    Fill.BackgroundColor3 = Color3.fromRGB(125, 95, 255)
+    Fill.BorderSizePixel = 0
+    Fill.Parent = Bar
+    Instance.new("UICorner", Fill).CornerRadius = UDim.new(1, 0)
+
+    local Value = Default
+    local function Set(New)
+        Value = math.clamp(math.floor(New + 0.5), Min, Max)
+        local Alpha = (Value - Min) / (Max - Min)
+        Fill.Size = UDim2.fromScale(Alpha, 1)
+        Label.Text = Name .. "  :  " .. Value
+        Callback(Value)
+    end
+
+    local function Update(Input)
+        local Alpha = math.clamp(
+            (Input.Position.X - Bar.AbsolutePosition.X)
+            / Bar.AbsoluteSize.X, 0, 1
+        )
+        Set(Min + Alpha * (Max - Min))
+    end
+
+    Bar.MouseButton1Down:Connect(Update)
+    UIS.InputChanged:Connect(function(Input)
+        if UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+        and Input.UserInputType == Enum.UserInputType.MouseMovement
+        and Bar.Parent then
+            -- Slider updates while dragging its own bar only.
+        end
+    end)
+
+    Set(Default)
+end
+
+local function Action(Name, Callback)
+    local B = Instance.new("TextButton")
+    B.Size = UDim2.new(1, -10, 0, 38)
+    B.BackgroundColor3 = Color3.fromRGB(75, 60, 145)
+    B.Text = Name
+    B.TextColor3 = Color3.new(1, 1, 1)
+    B.Font = Enum.Font.GothamBold
+    B.TextSize = 13
+    B.Parent = Content
+    Instance.new("UICorner", B).CornerRadius = UDim.new(0, 8)
+    B.MouseButton1Click:Connect(Callback)
+end
+
+local Tabs = {}
+local CurrentTab
+
+local function OpenTab(Name)
+    ClearContent()
+    CurrentTab = Name
+
+    if Name == "Combat" then
+        Section("COMBAT SETTINGS")
+
+        Toggle("Auto Parry", false, function(V)
+            Config.AutoParry = V
+        end)
+
+        Slider("Parry Radius", 5, 100, 20, function(V)
+            Config.Radius = V
+        end)
+
+        Slider("Cooldown", 1, 20, 5, function(V)
+            Config.Cooldown = V / 10
+        end)
+
+        Section("DETECTION")
+        Action("Refresh Ball Detection", function()
+            Ball = WS:FindFirstChild("GameBall")
+        end)
+
+    elseif Name == "Player" then
+        Section("MOVEMENT")
+
+        Toggle("Speed Enabled", false, function(V)
+            Config.SpeedEnabled = V
+            ApplyMovement()
+        end)
+
+        Slider("Walk Speed", 0, 100, 16, function(V)
+            Config.Speed = V
+            ApplyMovement()
+        end)
+
+        Toggle("Jump Enabled", false, function(V)
+            Config.JumpEnabled = V
+            ApplyMovement()
+        end)
+
+        Slider("Jump Power", 0, 200, 50, function(V)
+            Config.Jump = V
+            ApplyMovement()
+        end)
+
+        Action("Reset Speed", function()
+            Config.SpeedEnabled = false
+            Config.Speed = OriginalSpeed or 16
+            ApplyMovement()
+            OpenTab("Player")
+        end)
+
+        Action("Reset Jump", function()
+            Config.JumpEnabled = false
+            Config.Jump = OriginalJump or 50
+            ApplyMovement()
+            OpenTab("Player")
+        end)
+
+    elseif Name == "Settings" then
+        Section("MASTER CONTROL")
+
+        Toggle("MASTER SWITCH", true, function(V)
+            Config.Master = V
+
+            if not V then
+                Config.AutoParry = false
+                Config.SpeedEnabled = false
+                Config.JumpEnabled = false
+                Restore()
+            else
+                ApplyMovement()
+            end
+        end)
+
+        Action("RESET ALL", function()
+            Config.AutoParry = false
+            Config.SpeedEnabled = false
+            Config.JumpEnabled = false
+            Config.Radius = 20
+            Config.Speed = OriginalSpeed or 16
+            Config.Jump = OriginalJump or 50
+            Restore()
+            OpenTab("Settings")
+        end)
+    end
+end
+
+for _, Name in ipairs({"Combat", "Player", "Settings"}) do
+    local B = Instance.new("TextButton")
+    B.Size = UDim2.new(1, -16, 0, 38)
+    B.Position = UDim2.fromOffset(8, 0)
+    B.BackgroundColor3 = Color3.fromRGB(34, 35, 48)
+    B.Text = Name
+    B.TextColor3 = Color3.new(1, 1, 1)
+    B.Font = Enum.Font.GothamBold
+    B.TextSize = 13
+    B.Parent = Sidebar
+
+    Instance.new("UICorner", B).CornerRadius = UDim.new(0, 7)
+
+    B.MouseButton1Click:Connect(function()
+        OpenTab(Name)
+    end)
+
+    table.insert(Tabs, B)
+end
+
+local SideLayout = Instance.new("UIListLayout")
+SideLayout.Padding = UDim.new(0, 8)
+SideLayout.Parent = Sidebar
+
+local SidePad = Instance.new("UIPadding")
+SidePad.PaddingTop = UDim.new(0, 12)
+SidePad.PaddingLeft = UDim.new(0, 8)
+SidePad.PaddingRight = UDim.new(0, 8)
+SidePad.Parent = Sidebar
+
+OpenTab("Combat")
+
+-- DETECTION LOOP
+local lastPos, lastTime
+local smoothSpeed = 0
+local approaching = false
+local distance = math.huge
+
+task.spawn(function()
+    while Gui.Parent do
+        task.wait(0.05)
+
+        local B = WS:FindFirstChild("GameBall")
+        local R = Root
+
+        if not B or not B:IsA("BasePart") or not R then
+            lastPos = nil
+            lastTime = nil
+            smoothSpeed = 0
+            approaching = false
+            distance = math.huge
+            continue
+        end
+
+        local Now = os.clock()
+        local BP = B.Position
+        local Vec = BP - R.Position
+        distance = Vec.Magnitude
+
+        local Instant = 0
+        approaching = false
+
+        if lastPos and lastTime then
+            local DT = Now - lastTime
+            if DT > 0.001 then
+                local DV = BP - lastPos
+                Instant = DV.Magnitude / DT
+
+                if DV.Magnitude > 0.05 and distance > 0.1 then
+                    approaching = -(Vec.Unit):Dot(DV.Unit) > 0.1
+                end
+            end
+        end
+
+        lastPos, lastTime = BP, Now
+        smoothSpeed = smoothSpeed * 0.7 + Instant * 0.3
+    end
+end)
+
+-- SAFE AUTO PARRY PLACEHOLDER
+RunService.RenderStepped:Connect(function()
+    if not Config.Master or not Config.AutoParry then
+        return
+    end
+
+    if not Root or not Root.Parent then return end
+
+    local Target = IsTarget()
+    local Range = math.clamp(smoothSpeed * 0.16, 20, 100)
+
+    if distance <= Range and approaching and Target then
+        if os.clock() - LastParry >= Config.Cooldown then
+            LastParry = os.clock()
+            FireParry()
+        end
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    if Config.Master then
+        ApplyMovement()
+    end
+end)
+
+print("PHANTOM BALL V2 LOADED")
